@@ -96,9 +96,10 @@ if (! config.spectrum) {
     spectrumMode.video = false;
 }
 // bigvideo の曲の file (音声無しの波形+音量ゲージ動画) の代わりに、bigvideo の音声から
-// その場で描く (wave.js)。音声を取り出せない時 (YouTube 等) や wave=video の時は file の動画
+// その場で描く (wave.js)。音声を取り出せない時 (YouTube 等) や wave=video の時は file の動画。
+// 同じオリジンの bigvideo の曲は設定から file を外しているので、file が無ければ wave=video でも描く
 const liveWaveMode = !! config.bigvideo && typeof liveWave !== "undefined" &&
-      getURLParams("wave") !== "video" && canTapAudio(config.bigvideo);
+      (getURLParams("wave") !== "video" || ! config.file) && canTapAudio(config.bigvideo);
 // データの有無は読んでみないと分からないので、設定を読んだらすぐ取りに行く
 const cqtDataPromise = spectrumMode.data ? liveCQT.loadData(cqtDataUrl) : null;
 if (cqtDataPromise) {
@@ -164,10 +165,16 @@ function init() {
 	$("#bigvideoContainer").style.display = "block";
 	videoCluster = new makeVideoCluster($("#bigvideo"), spectrumSlaves);
     } else if (config.bigvideo) {
-	$("#video").setSource(config.file);
+	// file が無ければ (YouTube の bigvideo で file を外した設定など) 波形の欄は出さない
+	const fileSlaves = config.file ? [$("#video")] : [];
+	if (config.file) {
+	    $("#video").setSource(config.file);
+	} else {
+	    $("#video").style.display = "none";
+	}
 	$("#bigvideo").setSource(config.bigvideo);
 	$("#bigvideoContainer").style.display = "block";
-	videoCluster = new makeVideoCluster($("#bigvideo"), [$("#video"), ...spectrumSlaves]);
+	videoCluster = new makeVideoCluster($("#bigvideo"), [...fileSlaves, ...spectrumSlaves]);
     } else {
 	$("#video").setSource(config.file);
 	videoCluster = new makeVideoCluster($("#video"), spectrumSlaves);
@@ -180,7 +187,7 @@ function init() {
 		     ["play", "playing", "pause", "waiting", "stalled", "ended", "error",
 		      "emptied", "seeking", "playrejected", "ytstate"]);
     const slaveEvents = ["pause", "waiting", "stalled", "ended", "error", "emptied", "playrejected"];
-    if (config.bigvideo && ! liveWaveMode) {
+    if (config.bigvideo && config.file && ! liveWaveMode) {
 	dattach($("#video"), "video", slaveEvents);
     }
     if (liveWaveMode) {
