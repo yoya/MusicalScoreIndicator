@@ -31,7 +31,7 @@
  *   また AnalyserNode (Blackman 窓、振幅のみ) の FFT を窓長の近いもので代用し、
  *   中心の純音で ffmpeg と同じ値になるよう正規化している。
  *
- * 仕組み:
+ * 仕組み (音声の取り出しは audiotap.js):
  *   <video> → MediaElementSource → (2ch) → ChannelSplitter → AnalyserNode (L/R × 窓長 6 種)
  *                                └→ (DelayNode) → destination
  *
@@ -45,7 +45,7 @@
  *   cqtdebug=1       描画時間・先行時間・遅延などの数値を表示する
  *
  * AudioContext は操作 (タップ等) の中でないと鳴らせない (iOS) ので、最初の操作で
- * 作る。それまでは video 要素がそのまま音を出す。
+ * 作る (audiotap.js)。それまでは video 要素がそのまま音を出す。
  */
 
 const liveCQT = (() => {
@@ -86,7 +86,6 @@ const liveCQT = (() => {
 
     let media = null, canvas = null, ctx2d = null, info = null;
     let actx = null, analysers = null, kernel = null, dbBufs = null, pwBufs = null;
-    let connected = false;  // video の音声を解析につないだか
     let gain = 1, audioDelay = 0, latMode = "auto", minInterval = 0, tlScale = 1;
     let frameQueue = [];  // 出力レイテンシ分だけ表示を遅らせるための待ち行列
     let lastCompute = 0, lastRowTime = null, rowAcc = 0;
@@ -212,16 +211,10 @@ const liveCQT = (() => {
 	latMode = (lat === null || lat === "auto") ? "auto" : Math.max(0, parseFloat(lat) || 0);
 	minInterval = 1000 / num("cqtfps", 30) - 2;  // rAF の揺れで間引きすぎないよう少し甘く
 	setInfo("タップすると解析を始めます");
-	// AudioContext は操作の中で作る (iOS は操作の外では鳴らせない)
-	const onGesture = () => start();
-	// PC ブラウザは、同じオリジンの親ページで操作済みなら、操作なしの iframe
-	// (一覧ページの連続再生の次の曲) でも音付きの自動再生を許す。その場合は
-	// AudioContext も動かせるので、再生が始まった時にも開始を試みる。
-	// 許されなければ (iOS など) 何もせず、タップを待つ。
-	media.addEventListener("playing", () => tryAutoStart());
-	for (const t of ["pointerdown", "touchend", "click", "keydown"]) {
-	    document.addEventListener(t, onGesture, true);
-	}
+	// 音声の取り出しと AudioContext の開始は audioTap (audiotap.js) が行う
+	audioTap.setOutputDelay(audioDelay);
+	audioTap.attach(media);
+	audioTap.use(connect, err => setInfo("開始できません: " + err.message));
     }
 
     // 空の時は欄の高さが 0 になる
@@ -229,83 +222,32 @@ const liveCQT = (() => {
     // 数値の表示はデバッグ用 (cqtdebug=1 の時だけ)
     function debugInfo() { return getURLParams("cqtdebug") === "1"; }
 
-    // AudioContext を作る (まだ動いていなくてもよい)
-    function ensureContext() {
-	if (actx) { return true; }
-	try {
-	    // iOS 17+: Web Audio の音がマナースイッチで消えないようにする
-	    if (navigator.audioSession) { navigator.audioSession.type = "playback"; }
-	    actx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
-	    log("context state=" + actx.state);
-	    return true;
-	} catch (err) {
-	    console.error("liveCQT: AudioContext failed", err);
-	    setInfo("開始できません: " + err.message);
-	    return false;
-	}
-    }
-
-    // 操作 (タップ等) の中: 開始が許されるので、すぐ解析につなぐ
-    function start() {
-	if (! ensureContext()) { return; }
-	if (actx.state === "suspended") { actx.resume(); }
-	if (! connected) { connect(); }
-    }
-
-    // 操作の外 (再生開始時): 開始を試み、本当に動いた時だけ解析につなぐ。
-    // 動いていない AudioContext に video の音声をつなぐと無音になるため。
-    function tryAutoStart() {
-	if (connected || ! ensureContext()) { return; }
-	if (actx.state === "running") { connect(); return; }
-	actx.resume().then(() => {
-	    if (actx.state === "running" && ! connected) {
-		log("auto start (no tap)");
-		connect();
-	    }
-	}).catch(() => { });
-    }
-
-    function connect() {
-	connected = true;
-	try {
-	    const src = actx.createMediaElementSource(media);
-	    // 先に音の出口をつなぐ (以降で失敗しても無音にならないように)
-	    let out = src;
-	    if (audioDelay > 0) {
-		const d = actx.createDelay(Math.max(1, audioDelay));
-		d.delayTime.value = audioDelay;
-		src.connect(d);
-		out = d;
-	    }
-	    out.connect(actx.destination);
-	    // モノラルなら L=R に広げてから L/R に分ける
-	    // (ChannelSplitter 自体の channelInterpretation は変えられない)
-	    const stereo = actx.createGain();
-	    stereo.channelCount = 2;
-	    stereo.channelCountMode = "explicit";
-	    stereo.channelInterpretation = "speakers";
-	    const splitter = actx.createChannelSplitter(2);
-	    src.connect(stereo);
-	    stereo.connect(splitter);
-	    kernel = buildKernel(actx.sampleRate);
-	    // 使わない窓長 (全部の重みが 0) の AnalyserNode は作らない
-	    analysers = [0, 1].map(ch => FFT_SIZES.map((size, ai) => {
-		if (! kernel[ai].outIdx.length) { return null; }
-		const a = actx.createAnalyser();
-		a.fftSize = size;
-		a.smoothingTimeConstant = 0;  // 平滑化すると遅れるので無し
-		splitter.connect(a, ch);
-		return a;
-	    }));
-	    dbBufs = FFT_SIZES.map(size => new Float32Array(size / 2));
-	    pwBufs = FFT_SIZES.map(size => new Float32Array(size / 2));
-	    log("connect sr=" + actx.sampleRate + " state=" + actx.state);
-	    requestAnimationFrame(loop);
-	} catch (err) {
-	    console.error("liveCQT start failed", err);
-	    setInfo("開始できません: " + err.message);
-	    log("start failed " + err.message);
-	}
+    // audioTap が音声を取り出せた時に呼ばれる: 解析ノードをつなぐ
+    function connect(ctx, src) {
+	actx = ctx;
+	// モノラルなら L=R に広げてから L/R に分ける
+	// (ChannelSplitter 自体の channelInterpretation は変えられない)
+	const stereo = actx.createGain();
+	stereo.channelCount = 2;
+	stereo.channelCountMode = "explicit";
+	stereo.channelInterpretation = "speakers";
+	const splitter = actx.createChannelSplitter(2);
+	src.connect(stereo);
+	stereo.connect(splitter);
+	kernel = buildKernel(actx.sampleRate);
+	// 使わない窓長 (全部の重みが 0) の AnalyserNode は作らない
+	analysers = [0, 1].map(ch => FFT_SIZES.map((size, ai) => {
+	    if (! kernel[ai].outIdx.length) { return null; }
+	    const a = actx.createAnalyser();
+	    a.fftSize = size;
+	    a.smoothingTimeConstant = 0;  // 平滑化すると遅れるので無し
+	    splitter.connect(a, ch);
+	    return a;
+	}));
+	dbBufs = FFT_SIZES.map(size => new Float32Array(size / 2));
+	pwBufs = FFT_SIZES.map(size => new Float32Array(size / 2));
+	log("connect sr=" + actx.sampleRate + " state=" + actx.state);
+	requestAnimationFrame(loop);
     }
 
     function outputLatency() {
@@ -668,5 +610,5 @@ const liveCQT = (() => {
 	requestAnimationFrame(dataLoop);
     }
 
-    return { setup, start, loadData, setupData };
+    return { setup, start: () => audioTap.start(), loadData, setupData };
 })();
