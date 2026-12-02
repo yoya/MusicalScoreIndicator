@@ -24,6 +24,11 @@ sample.json を参考にして下さい。
 % ffmpeg -i original.mp4 -acodec copy -vf scale=1280:-1 -movflags +faststart sample-big.mp4
 ffmpeg -i in.mp4
 
+bigvideo が同じオリジンの動画の時は、file の動画 (音声無しの波形+音量ゲージ) は読み込まず、
+bigvideo の音声から同じ絵をその場で canvas に描く (wave.js)。
+YouTube などで音声を取り出せない時は、これまで通り file の動画を同期再生する。
+URL パラメータ `wave=video` で file の動画を使う (比較用)。
+
 ## mp4 のメタデータを先頭に置く (faststart)
 
 mp4 のメタデータ (moov) がファイル末尾にあると、ブラウザは再生前に末尾を

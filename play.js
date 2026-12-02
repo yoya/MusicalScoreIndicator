@@ -75,12 +75,13 @@ if ('timeScheduleOffset' in config) {
 //   cqt=video: spectrum 動画, cqt=live: リアルタイム解析, cqt=data: データ,
 //   cqt=2: リアルタイム解析と spectrum 動画を並べる, cqt=3: データと spectrum 動画を並べる
 const cqtDataUrl = "movie/" + url.replace(/^(\.\/)?(movie\/)?/, "").replace(/\.json$/, "-cqt.webp");
+// 音声を Web Audio に取り出せる動画か (YouTube や別オリジンの動画は取り出せない)
+const canTapAudio = (src) => ! /^https:\/\/www\.youtube\.com\//.test(src) &&
+      new URL(src, window.location.href).origin === window.location.origin;
 const spectrumMode = (() => {
     const m = getURLParams("cqt");
     const hasCQT = (typeof liveCQT !== "undefined");
-    const src = config.bigvideo || config.file;
-    const canLive = hasCQT && ! /^https:\/\/www\.youtube\.com\//.test(src) &&
-	  new URL(src, window.location.href).origin === window.location.origin;
+    const canLive = hasCQT && canTapAudio(config.bigvideo || config.file);
     if (m === "video" || ! hasCQT) {
 	return { video: true, data: false, live: false };
     }
@@ -94,6 +95,10 @@ const spectrumMode = (() => {
 if (! config.spectrum) {
     spectrumMode.video = false;
 }
+// bigvideo の曲の file (音声無しの波形+音量ゲージ動画) の代わりに、bigvideo の音声から
+// その場で描く (wave.js)。音声を取り出せない時 (YouTube 等) や wave=video の時は file の動画
+const liveWaveMode = !! config.bigvideo && typeof liveWave !== "undefined" &&
+      getURLParams("wave") !== "video" && canTapAudio(config.bigvideo);
 // データの有無は読んでみないと分からないので、設定を読んだらすぐ取りに行く
 const cqtDataPromise = spectrumMode.data ? liveCQT.loadData(cqtDataUrl) : null;
 if (cqtDataPromise) {
@@ -151,13 +156,20 @@ function init() {
 	return ;
     }
     $("#waveimage").src = config.waveimage;
-    $("#video").setSource(config.file);
     const spectrumSlaves = spectrumMode.video ? [$("#spectrum")] : [];
-    if (config.bigvideo) {
+    if (liveWaveMode) {  // file の動画は読み込まず、canvas に描く
+	$("#video").style.display = "none";
+	$("#liveWave").style.display = "";
+	$("#bigvideo").setSource(config.bigvideo);
+	$("#bigvideoContainer").style.display = "block";
+	videoCluster = new makeVideoCluster($("#bigvideo"), spectrumSlaves);
+    } else if (config.bigvideo) {
+	$("#video").setSource(config.file);
 	$("#bigvideo").setSource(config.bigvideo);
 	$("#bigvideoContainer").style.display = "block";
 	videoCluster = new makeVideoCluster($("#bigvideo"), [$("#video"), ...spectrumSlaves]);
     } else {
+	$("#video").setSource(config.file);
 	videoCluster = new makeVideoCluster($("#video"), spectrumSlaves);
     }
     masterVideo = videoCluster.getMaster();
@@ -168,8 +180,11 @@ function init() {
 		     ["play", "playing", "pause", "waiting", "stalled", "ended", "error",
 		      "emptied", "seeking", "playrejected", "ytstate"]);
     const slaveEvents = ["pause", "waiting", "stalled", "ended", "error", "emptied", "playrejected"];
-    if (config.bigvideo) {
+    if (config.bigvideo && ! liveWaveMode) {
 	dattach($("#video"), "video", slaveEvents);
+    }
+    if (liveWaveMode) {
+	liveWave.setup(masterVideo, $("#liveWave"));
     }
     if (spectrumMode.video) {
 	dattach($("#spectrum"), "spectrum", slaveEvents);

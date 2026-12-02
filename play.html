@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8"/>
     <!-- ?v= はブラウザに古い css/js を使わせないためのもの。
-         play.css / utils.js / debug.js / audiotap.js / cqt.js / play.js を変更したら日付を更新する。
+         play.css / utils.js / debug.js / audiotap.js / cqt.js / wave.js / play.js を変更したら日付を更新する。
          一覧ページ (*/*.html) も utils.js / list.js を ?v= 付きで読んでいるので、
          utils.js / list.js を変更したらそちらも合わせて更新する。 -->
     <link rel="stylesheet" href="play.css?v=20261115.2">
@@ -17,6 +17,7 @@
     <div class="flex flex-center">
       <div class="col">
         <video id="video" width="320" height="180" playsinline style="object-fit: cover;" class="fullwidth"> </video>
+        <canvas id="liveWave" width="320" height="180" style="display:none; background-color: black;" class="fullwidth"> </canvas>
       </div>
       <div class="col flex-center">
         <div class="row" style="margin: 0.2em 0.6em 0.8em 0.4em;">
@@ -101,6 +102,7 @@
     <script src="debug.js?v=20261115.2"> </script>
     <script src="audiotap.js?v=20261202.1"> </script>
     <script src="cqt.js?v=20261202.1"> </script>
-    <script src="play.js?v=20261117.1"> </script>
+    <script src="wave.js?v=20261202.1"> </script>
+    <script src="play.js?v=20261202.1"> </script>
   </body>
 </html>
