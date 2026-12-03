@@ -1,7 +1,6 @@
 {
     "bigvideo": "https://www.youtube.com/watch?v=5cLh7bRY-Rk",
     "waveimage": "movie/wagner/tristan-barenboim-WEDO-wave.png",
-    "spectrum":  "movie/wagner/tristan-barenboim-WEDO-spectrum.mp4",
     "timeSchedule": [
 	{ "comment": "Liebestod (愛の死)", "rehearsal": [
 	    ["||SMB", "10:43.0"],
