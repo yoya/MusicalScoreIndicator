@@ -53,3 +53,15 @@ text { padding: 0.2em;
     max-width: 100%;
     height: auto;  /* 縦横比を保つ */
 }
+/*
+ * 表示の大きさ (描画の解像度は width/height 属性のまま)。
+ * 波形・音量ゲージ (320x180) は 0.9 倍、CQT (448x136) は 1.1 倍。
+ */
+#liveWave {
+    width: 288px;
+    height: auto;  /* 縦横比を保つ */
+}
+#spectrum, #liveSpectrum {
+    width: 493px;
+    height: auto;
+}
