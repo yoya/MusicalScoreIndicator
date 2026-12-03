@@ -24,10 +24,24 @@ sample.json を参考にして下さい。
 % ffmpeg -i original.mp4 -acodec copy -vf scale=1280:-1 -movflags +faststart sample-big.mp4
 ffmpeg -i in.mp4
 
-bigvideo が同じオリジンの動画の時は、file の動画 (音声無しの波形+音量ゲージ) は読み込まず、
-bigvideo の音声から同じ絵をその場で canvas に描く (wave.js)。
-YouTube などで音声を取り出せない時は、これまで通り file の動画を同期再生する。
-URL パラメータ `wave=video` で file の動画を使う (比較用)。
+bigvideo の曲の file の動画 (音声無しの波形+音量ゲージ) と同じ絵は canvas に描く (wave.js)。
+上から順に使えるものを使う。
+
+1. 事前計算データ (movie/wavedata.sh が曲設定ごとに作る WebP)。YouTube の曲にも使える
+2. bigvideo が同じオリジンの動画の時は、その音声からその場で描く
+3. どちらも無ければ file の動画を同期再生する
+
+```
+% bash movie/wavedata.sh movie/beethoven/symphony9-1-bohm-VPO.json
+=> movie/beethoven/symphony9-1-bohm-VPO-wavedata.webp (スペクトル)
+   movie/beethoven/symphony9-1-bohm-VPO-wavedata-wave.webp (波形と音量)
+```
+
+- 置き場所・音声の探し方・再生範囲は CQT の事前計算データ (cqtdata.sh) と同じ
+- 長いと 5 分ごとに foo-wavedata-2.webp / foo-wavedata-wave-2.webp … に分かれる
+- データを作った曲は file の動画が要らなくなる
+
+URL パラメータ: `wave=video` (file の動画)、`wave=live` (その場で解析)、`wave=data` (データのみ)。
 
 ## mp4 のメタデータを先頭に置く (faststart)
 

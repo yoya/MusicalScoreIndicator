@@ -95,11 +95,30 @@ const spectrumMode = (() => {
 if (! config.spectrum) {
     spectrumMode.video = false;
 }
-// bigvideo の曲の file (音声無しの波形+音量ゲージ動画) の代わりに、bigvideo の音声から
-// その場で描く (wave.js)。音声を取り出せない時 (YouTube 等) や wave=video の時は file の動画。
-// 同じオリジンの bigvideo の曲は設定から file を外しているので、file が無ければ wave=video でも描く
-const liveWaveMode = !! config.bigvideo && typeof liveWave !== "undefined" &&
-      (getURLParams("wave") !== "video" || ! config.file) && canTapAudio(config.bigvideo);
+// bigvideo の曲の file (音声無しの波形+音量ゲージ動画) と同じ絵を canvas に描く (wave.js)。
+// 上から順に使えるものを使う:
+//   1. 事前計算データ (movie/wavedata.sh が曲設定ごとに作る WebP)。
+//      場所は movie/<設定と同じディレクトリ>/<設定の名前>-wavedata.webp。YouTube の曲にも使える
+//   2. リアルタイム解析。bigvideo の音声を取り出せる (同じオリジンの) 時
+//   3. file の動画
+// URL の wave= で選べる (比較用): wave=video: file の動画 (file が無ければ既定と同じ),
+//   wave=live: リアルタイム解析, wave=data: データ
+const waveDataUrl = "movie/" + url.replace(/^(\.\/)?(movie\/)?/, "").replace(/\.json$/, "-wavedata.webp");
+const waveMode = (() => {
+    const m = getURLParams("wave");
+    if (! config.bigvideo || typeof liveWave === "undefined" || (m === "video" && config.file)) {
+	return { data: false, live: false };
+    }
+    const canLive = canTapAudio(config.bigvideo);
+    if (m === "live") {
+	return { data: false, live: canLive };
+    }
+    return { data: true, live: canLive && m !== "data" };
+})();
+const waveDataPromise = waveMode.data ? liveWave.loadData(waveDataUrl) : null;
+if (waveDataPromise) {
+    waveDataPromise.catch(err => { console.info("wave: 事前計算データ無し", waveDataUrl, err.message); });
+}
 // データの有無は読んでみないと分からないので、設定を読んだらすぐ取りに行く
 const cqtDataPromise = spectrumMode.data ? liveCQT.loadData(cqtDataUrl) : null;
 if (cqtDataPromise) {
@@ -158,7 +177,7 @@ function init() {
     }
     $("#waveimage").src = config.waveimage;
     const spectrumSlaves = spectrumMode.video ? [$("#spectrum")] : [];
-    if (liveWaveMode) {  // file の動画は読み込まず、canvas に描く
+    if (config.bigvideo && (waveMode.data || waveMode.live)) {  // file の動画は読み込まず、canvas に描く
 	$("#video").style.display = "none";
 	$("#liveWave").style.display = "";
 	$("#bigvideo").setSource(config.bigvideo);
@@ -187,10 +206,20 @@ function init() {
 		     ["play", "playing", "pause", "waiting", "stalled", "ended", "error",
 		      "emptied", "seeking", "playrejected", "ytstate"]);
     const slaveEvents = ["pause", "waiting", "stalled", "ended", "error", "emptied", "playrejected"];
-    if (config.bigvideo && config.file && ! liveWaveMode) {
+    if (config.bigvideo && config.file && ! waveMode.data && ! waveMode.live) {
 	dattach($("#video"), "video", slaveEvents);
     }
-    if (liveWaveMode) {
+    if (waveDataPromise) {
+	waveDataPromise.then(() => {
+	    liveWave.setupData(masterVideo, $("#liveWave"));
+	}).catch(() => {
+	    if (waveMode.live) {
+		liveWave.setup(masterVideo, $("#liveWave"));
+	    } else {
+		useWaveVideo();
+	    }
+	});
+    } else if (waveMode.live) {
 	liveWave.setup(masterVideo, $("#liveWave"));
     }
     if (spectrumMode.video) {
@@ -229,6 +258,25 @@ function init() {
     }
     main();
 };
+
+// bigvideo の曲で波形の事前計算データもリアルタイム解析も使えない時に、
+// file の動画を後から読み込んで同期再生する
+function useWaveVideo() {
+    $("#liveWave").style.display = "none";
+    if (! config.file) {  // file も無い: 波形の欄は無し
+	console.warn("wave: 事前計算データも file の動画も無いので波形を表示しません");
+	return;
+    }
+    const v = $("#video");
+    v.style.display = "";
+    v.setSource(config.file);
+    dattach(v, "video", ["pause", "waiting", "stalled", "ended", "error", "emptied", "playrejected"]);
+    videoCluster.addSlave(v);
+    try { v.seekTo(masterVideo.getCurrentTime()); } catch (e) { }  // YouTube の準備前は 0 から
+    if (context.playing) {  // もう再生中なら合わせて再生 (まだなら Play で一緒に始まる)
+	v.playVideo();
+    }
+}
 
 // 事前計算データもリアルタイム解析も使えない時に、spectrum 動画を後から読み込んで同期再生する
 function useSpectrumVideo() {
