@@ -1,6 +1,6 @@
 #! /bin/bash
 # 曲設定 (JSON) の再生範囲の CQT 表示データ (WebP) を作る。
-# require) ffmpeg, ffprobe, cwebp, webpmux, python3
+# require) ffmpeg, ffprobe, cwebp, webpmux, python3 (movie/dataconf.py)
 #
 # usage: bash movie/cqtdata.sh <曲設定.json> [音声ファイル]
 #   例) bash movie/cqtdata.sh movie/debussy/images-Iberia-2-boulez.json
@@ -45,81 +45,8 @@ showcqt="showcqt=s=600x2:bar_h=0:axis_h=0:sono_h=2:count=1:rate=$rate:timeclamp=
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# 設定を読んで、出力先・音声ファイル・範囲を決める
-# (bash 3.2 は $( ) の中のヒアドキュメントが不安定なので、一度ファイルに書く)
-cat > "$tmp/conf.py" <<'EOF'
-import json, os, re, shlex, subprocess, sys
-root, config, audio, margin = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
-
-def string_to_time(s):  # utils.js の stringToTime と同じ解釈
-    s = str(s).strip()
-    num = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
-    if re.fullmatch(num + r"(?::" + num + r")+s?", s):
-        t = 0.0
-        for x in re.sub(r"s$", "", s).split(":"):
-            t = t * 60 + float(x)
-        return t
-    m = re.fullmatch(r"(?:(" + num + r")h)?(?:(" + num + r")m)?(?:(" + num + r")s?)?", s)
-    if m and any(g is not None for g in m.groups()):
-        h, mi, se = (float(g) if g is not None else 0.0 for g in m.groups())
-        return h * 3600 + mi * 60 + se
-    sys.exit("cqtdata: 解釈できない時間表記: %r" % s)
-
-def has_audio(path):
-    if not os.path.isfile(path):
-        return False
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-                        "stream=index", "-of", "csv=p=0", path], capture_output=True, text=True)
-    return r.stdout.strip() != ""
-
-def duration(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                        "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
-    return float(r.stdout.strip())
-
-c = json.load(open(config))
-rel = os.path.relpath(config, root)
-if rel.startswith(".."):
-    sys.exit("cqtdata: 設定がリポジトリの外にあります: " + config)
-rel = re.sub(r"^movie/", "", rel)
-out = os.path.join(root, "movie", re.sub(r"\.json$", "", rel) + "-cqt")
-
-# 音声ファイル
-cands = []
-if audio:
-    cands.append(os.path.abspath(audio))
-else:
-    for key in ("bigvideo", "file"):
-        v = c.get(key, "")
-        if v and not v.startswith("http"):
-            p = os.path.join(root, v)
-            cands += [p, p.replace("-noaudio", ""), re.sub(r"(-noaudio)?\.mp4$", "-big.mp4", p)]
-    sp = c.get("spectrum", "")
-    if sp:
-        b = os.path.join(root, re.sub(r"-spectrum\.mp4$", "", sp))
-        cands += [b + ".mp4", b + ".m4a", b + "-big.mp4"]
-src = next((p for p in cands if has_audio(p)), None)
-if not src:
-    sys.exit("cqtdata: 音声のあるファイルが見つかりません。2 番目の引数で指定してください。候補: "
-             + ", ".join(sorted(set(os.path.relpath(p, root) for p in cands))))
-
-# 範囲 (動画の時間。timeScheduleOffset があれば play.js と同じく引く)
-dur = duration(src)
-offset = string_to_time(c["timeScheduleOffset"]) if "timeScheduleOffset" in c else 0.0
-if "timeScope" in c:
-    head = string_to_time(c["timeScope"]["headTime"]) - offset
-    tail = string_to_time(c["timeScope"]["tailTime"]) - offset
-else:
-    head, tail = 0.0, dur
-start = max(0.0, head - margin)
-end = min(dur, tail + margin)
-if end <= start:
-    sys.exit("cqtdata: 範囲が空です (%.1f〜%.1f, 音声の長さ %.1f)" % (start, end, dur))
-
-for k, v in (("out", out), ("src", src), ("start", "%.3f" % start), ("length", "%.3f" % (end - start))):
-    print("%s=%s" % (k, shlex.quote(v)))
-EOF
-vars=$(python3 "$tmp/conf.py" "$root" "$config" "$audio" "$margin")
+# 設定を読んで、出力先・音声ファイル・範囲を決める (dataconf.py)
+vars=$(python3 "$root/movie/dataconf.py" "$root" "$config" "$audio" "$margin" -cqt)
 eval "$vars"
 
 rows=$(awk -v d="$length" -v r=$rate 'BEGIN { printf "%d", d * r + 0.999 }')
